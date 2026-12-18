@@ -3,17 +3,22 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "server"
+    "server",
+    "client"
   ],
   "engines": {
     "node": "24.x"
   },
+  "overrides": {
+    "dompurify": "3.5.0"
+  },
   "scripts": {
-    "lint": "eslint server",
-    "format": "prettier --write eslint.config.mjs package.json server",
-    "format:check": "prettier --check eslint.config.mjs package.json server",
-    "typecheck": "npm run typecheck -w @atlas/server",
-    "build": "npm run build -w @atlas/server",
+    "lint": "eslint server client",
+    "format": "prettier --write eslint.config.mjs package.json server client/src",
+    "format:check": "prettier --check eslint.config.mjs package.json server client/src",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "dev": "npm run dev -w @atlas/client",
     "start": "npm run start -w @atlas/server",
     "test": "npm run test -w @atlas/server",
     "test:integration": "npm run test:integration -w @atlas/server",

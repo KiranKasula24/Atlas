@@ -1,4 +1,6 @@
 import MongoStore from 'connect-mongo';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import session from 'express-session';
 import helmet from 'helmet';
@@ -97,6 +99,20 @@ export function createApp({
   api.use('/auth', authRoutes(models.User, cookie));
   api.use('/repositories', repositoryRoutes(models, ingestion));
   app.use('/api/v1', api);
+
+  const clientDirectory = fileURLToPath(new URL('../../client/dist/', import.meta.url));
+  if (existsSync(fileURLToPath(new URL('../../client/dist/index.html', import.meta.url)))) {
+    const assets = express.static(clientDirectory, { index: false, redirect: false, dotfiles: 'deny' });
+    const isApi = (path: string) => /^\/api(?:\/|$)/i.test(path);
+    app.use((req, res, next) => {
+      if (isApi(req.path)) return next();
+      assets(req, res, next);
+    });
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || isApi(req.path) || !req.get('accept')?.includes('text/html')) return next();
+      res.sendFile('index.html', { root: clientDirectory }, (error) => { if (error) next(error); });
+    });
+  }
   app.use((_req, _res, next) =>
     next(new AppError(404, 'NOT_FOUND', 'Endpoint not found.')),
   );
