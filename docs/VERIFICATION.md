@@ -1,6 +1,6 @@
 # Verification and known gaps
 
-This record distinguishes historical automated checks, developer-reported local execution, source inspection and unrun final acceptance checks. It is not a claim that the entire final tree has passed every gate. Source baseline: [M4 implementation commit](https://github.com/KiranKasula24/Atlas/commit/9dd4cda904cce692af9775c6e198ac263ac976d9), plus the developer's subsequent local verification on December 18, 2026. See [PROGRESS.md](PROGRESS.md) for the detailed historical commands and [CODE0_EXPERIENCE.md](CODE0_EXPERIENCE.md) for Code0 review evidence.
+[M4 implementation commit](https://github.com/KiranKasula24/Atlas/commit/9dd4cda904cce692af9775c6e198ac263ac976d9), plus the developer's subsequent local verification on December 18, 2026. See [PROGRESS.md](PROGRESS.md) for the detailed historical commands and [CODE0_EXPERIENCE.md](CODE0_EXPERIENCE.md) for Code0 review evidence.
 
 ## Recorded results by milestone
 
@@ -50,8 +50,6 @@ Refer to `server/tests/unit/analysis.test.ts`, `server/tests/unit/archive.test.t
 
 ## Final acceptance checklist
 
-Run only outstanding checks once after the final fixes; update this table with date, command, exit status and actual output. Do not turn unchecked cases into passing results without evidence.
-
 | Check | Status at documentation preparation |
 | --- | --- |
 | Remove unused `LoadingState` import; lint and format check | Pending confirmation |
@@ -68,7 +66,6 @@ Run only outstanding checks once after the final fixes; update this table with d
 | Reopen snapshot and refresh nested route | Backend reopen tested; browser refresh not individually recorded |
 | Express built client at origin :3000 (login, editor worker and graph) | Static serving implemented; end-to-end browser/CSP confirmation pending |
 | Mobile width, horizontal overflow, panel/navigation usability | Responsive code implemented; visual verification pending |
-| Final screenshots or demo video | Media not supplied |
 | Git review for credentials, uploads and unrelated generated artifacts | Pending |
 
 ## Final verification commands

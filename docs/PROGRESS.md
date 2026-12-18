@@ -1,8 +1,5 @@
-# Progress and decision ledger
-
-Status: M0–M2 approved. M3 is at the backend handoff and branding gate. ZIP is the only v1 import method. Code0 observations await human verification.
-
 ## Decisions at planning
+
 - Atlas chosen; narrow JS/TS static analysis, supporting text files view/search and literal import targets; no runtime execution, all-language analysis, AI runtime, or feature tracing claims.
 - One shared graph powers Overview architecture, Explore, Impact; four pages plus auth.
 - ZIP import, immutable snapshots, and owner-isolated data. Public GitHub URL import was excluded in the approved M3 scope.
@@ -10,24 +7,6 @@ Status: M0–M2 approved. M3 is at the backend handoff and branding gate. ZIP is
 - Worker and bounded queue for CPU analysis; Mongo readiness gate and recovery, single instance. Limits in TECHNICAL/SECURITY.
 - M0 preflight before database, then M1 database → M2/M3 backend → branding stop → M4 frontend → M5 submission.
 - Tests at major checkpoints, genuine Code0 interactions, human-approved Git commits.
-
-## Stage record template
-- Stage ID/status (not started / in progress / verified / blocked):
-- Actual implementation and changed files:
-- Decisions/deviations and user approval if required:
-- API/model/index/env/dependency changes (update respective docs):
-- Verification commands and exact results (include skipped/blocked):
-- Known limitations and remaining risks:
-- Code0 activity reference if applicable (human verified only):
-- Suggested commit message; actual hash after approval:
-- Next stage and acceptance gate:
-
-## Benchmark record template
-- Date/runtime/OS/CPU/RAM/DB location:
-- Fixture generation parameters and file/edge counts:
-- Command, runs and measurement method:
-- Actual indexing duration, memory, traversal/search latency:
-- Correctness checks, caveats and resource-limit results:
 
 ## M0
 
@@ -80,14 +59,14 @@ git diff --exit-code HEAD -- scripts/spike
 git -c core.safecrlf=false diff --check
 ```
 
-| Check | Observed result |
-|---|---|
-| `npm ci` | Exit 0, 148 packages added, 150 audited, zero vulnerabilities reported by npm |
-| `npm run lint`, `format:check`, `typecheck`, `build` | Exit 0 for each |
-| `npm run test` | 3 environment unit tests passed |
-| `npm run test:integration` | 13 integration tests passed on MongoDB 8.0.34 |
-| `npm run test:spike` | Main fixture passed with 11 source files and 12 edges, no-config fixture passed with 2 source files and 1 edge. Host filesystem fallback checks passed |
-| Git checks | M0 spike files match the committed version and the tracked diff passes the whitespace check |
+| Check                                                | Observed result                                                                                                                                        |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm ci`                                             | Exit 0, 148 packages added, 150 audited, zero vulnerabilities reported by npm                                                                          |
+| `npm run lint`, `format:check`, `typecheck`, `build` | Exit 0 for each                                                                                                                                        |
+| `npm run test`                                       | 3 environment unit tests passed                                                                                                                        |
+| `npm run test:integration`                           | 13 integration tests passed on MongoDB 8.0.34                                                                                                          |
+| `npm run test:spike`                                 | Main fixture passed with 11 source files and 12 edges, no-config fixture passed with 2 source files and 1 edge. Host filesystem fallback checks passed |
+| Git checks                                           | M0 spike files match the committed version and the tracked diff passes the whitespace check                                                            |
 
 The integration suite verified connection and disconnection, persistence and timestamps, validation, unique email and ready snapshots per owner, cross-owner uniqueness isolation, case-sensitive file paths, directed edge uniqueness, and forward and reverse index definitions. It also checked owner/repository query predicates, default and explicit projections, BSON size bounds, scoped deletion, the session TTL definition and guarded test database cleanup that preserves a sibling database. The URI's database path was overridden by the generated test database name. Early strict checks caught widened test enums and missing timestamp types with the hash serialization transform. The final strict check passed after narrowing literals and declaring the user timestamp fields explicitly.
 
@@ -126,14 +105,14 @@ $env:NODE_ENV = 'test'
 & $atlasNode $atlasCli run test:integration
 ```
 
-| Check | Observed result |
-|---|---|
-| `npm ci` | Exit 0. Installed 290 packages, audited 292, and npm reported zero vulnerabilities |
-| `npm run lint`, `npm run format:check`, `npm run typecheck` | Exit 0 for each |
-| `npm run test` | 16 tests passed across environment and ZIP suites |
-| `npm run test:integration` | Its production `npm run build` passed. All 25 tests passed on MongoDB 8.0.34, including the 13 M1 database tests |
-| `npm run test:spike` | Both original fixtures and the host filesystem trap passed. The main fixture still has 11 source files and 12 edges, and the no-config fixture has 2 files and 1 edge |
-| `npm start` | Booted the compiled server against a separate smoke database on the temporary MongoDB instance. `GET /api/v1/health` returned 200, and the process exited 0 after the smoke harness invoked its SIGTERM handler |
+| Check                                                       | Observed result                                                                                                                                                                                                 |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm ci`                                                    | Exit 0. Installed 290 packages, audited 292, and npm reported zero vulnerabilities                                                                                                                              |
+| `npm run lint`, `npm run format:check`, `npm run typecheck` | Exit 0 for each                                                                                                                                                                                                 |
+| `npm run test`                                              | 16 tests passed across environment and ZIP suites                                                                                                                                                               |
+| `npm run test:integration`                                  | Its production `npm run build` passed. All 25 tests passed on MongoDB 8.0.34, including the 13 M1 database tests                                                                                                |
+| `npm run test:spike`                                        | Both original fixtures and the host filesystem trap passed. The main fixture still has 11 source files and 12 edges, and the no-config fixture has 2 files and 1 edge                                           |
+| `npm start`                                                 | Booted the compiled server against a separate smoke database on the temporary MongoDB instance. `GET /api/v1/health` returned 200, and the process exited 0 after the smoke harness invoked its SIGTERM handler |
 
 The integration tests used the compiled ZIP worker for actual validation, exercised a partial upload over a real loopback HTTP connection, and used controlled test doubles to exercise the coordinator's worker timeout and failure paths. Tests covered bcrypt storage, session regeneration/persistence/expiry/logout, the secure-cookie setting through the configured trusted hop, two-owner access, validation and origin errors, rate and capacity limits, upload limits and cleanup, and interrupted jobs. The temporary MongoDB process was stopped after the tests and startup smoke.
 

@@ -2,7 +2,6 @@
 
 Code0 (CodeZero VS Code extension) was used as a repository-understanding tool during development of Atlas. It is not a runtime dependency. Codex was used separately for implementation. The following three activities are based on the actual CodeZero output supplied by the developer and independent source review of the committed Atlas repository. The test results cited below are the results recorded in the repository's progress ledger, not additional tests run for this document.
 
-> Evidence note: The task summaries below describe the reported interactions rather than claiming verbatim original prompts. Attach original screenshots if available, redact sensitive details, and confirm the entries before committing. No code fixes are attributed to Code0 without evidence.
 
 ## Activity A — Database architecture and authorization
 
@@ -38,4 +37,3 @@ Code0 (CodeZero VS Code extension) was used as a repository-understanding tool d
 
 Three genuine Code0 development activities: database architecture and authorization, ingestion lifecycle, and dependency/impact analysis. Each supplied a codebase-specific understanding or validation of an engineering decision. Independent source inspection and existing recorded test evidence were used rather than repeating entire suites. No fabricated screenshots, test executions, code changes or benchmarks are claimed.
 
-Optional fourth activity: after the frontend browser workflow succeeds, trace one real user action from the React client through Express to MongoDB and verify it against source and browser Network output. Record only if actually performed.

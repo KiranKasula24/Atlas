@@ -1,7 +1,3 @@
-# Atlas — approved M4 frontend specification
-
-Status: design approval proposal for M4, based on backend commit `ec471658ece486fd7eb5e91f907f93e2b31c3bb6`. ZIP import only. This document governs UI decisions and supersedes older dark-theme directions. AGENTS.md and the existing API/security contracts still apply. Do not implement unapproved features or change backend architecture.
-
 ## Identity and visual system
 
 - Name: Atlas. Wordmark: `atlas.` (lowercase visual treatment only). Tagline: Understand before you change. Descriptor: Repository intelligence.

@@ -20,11 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  ErrorPanel,
-  LoadingState,
-  Pagination,
-} from '@/components/shared/states';
+import { ErrorPanel, Pagination } from '@/components/shared/states';
 import {
   repoPath,
   type FileRow,
