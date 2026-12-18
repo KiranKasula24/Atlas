@@ -100,17 +100,34 @@ export function createApp({
   api.use('/repositories', repositoryRoutes(models, ingestion));
   app.use('/api/v1', api);
 
-  const clientDirectory = fileURLToPath(new URL('../../client/dist/', import.meta.url));
-  if (existsSync(fileURLToPath(new URL('../../client/dist/index.html', import.meta.url)))) {
-    const assets = express.static(clientDirectory, { index: false, redirect: false, dotfiles: 'deny' });
+  const clientDirectory = fileURLToPath(
+    new URL('../../client/dist/', import.meta.url),
+  );
+  if (
+    existsSync(
+      fileURLToPath(new URL('../../client/dist/index.html', import.meta.url)),
+    )
+  ) {
+    const assets = express.static(clientDirectory, {
+      index: false,
+      redirect: false,
+      dotfiles: 'deny',
+    });
     const isApi = (path: string) => /^\/api(?:\/|$)/i.test(path);
     app.use((req, res, next) => {
       if (isApi(req.path)) return next();
       assets(req, res, next);
     });
     app.use((req, res, next) => {
-      if (req.method !== 'GET' || isApi(req.path) || !req.get('accept')?.includes('text/html')) return next();
-      res.sendFile('index.html', { root: clientDirectory }, (error) => { if (error) next(error); });
+      if (
+        req.method !== 'GET' ||
+        isApi(req.path) ||
+        !req.get('accept')?.includes('text/html')
+      )
+        return next();
+      res.sendFile('index.html', { root: clientDirectory }, (error) => {
+        if (error) next(error);
+      });
     });
   }
   app.use((_req, _res, next) =>
