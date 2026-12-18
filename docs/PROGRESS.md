@@ -1,11 +1,11 @@
 # Progress and decision ledger
 
-Status: M0 and M1 approved. The M2 ZIP/authentication gate passed. GitHub import scope and approval for M3 are pending. Code0 observations await human verification.
+Status: M0–M2 approved. M3 is at the backend handoff and branding gate. ZIP is the only v1 import method. Code0 observations await human verification.
 
 ## Decisions at planning
 - Atlas chosen; narrow JS/TS static analysis, supporting text files view/search and literal import targets; no runtime execution, all-language analysis, AI runtime, or feature tracing claims.
 - One shared graph powers Overview architecture, Explore, Impact; four pages plus auth.
-- ZIP mandatory, GitHub convenience; stored immutable snapshots, owner-isolated data, no external API needed for core.
+- ZIP import, immutable snapshots, and owner-isolated data. Public GitHub URL import was excluded in the approved M3 scope.
 - Node 24 LTS, TypeScript strict, npm workspaces, modular Express/Mongoose backend. Sessions stored in Mongo instead of JWT; same-origin deployment; explicit origin protection.
 - Worker and bounded queue for CPU analysis; Mongo readiness gate and recovery, single instance. Limits in TECHNICAL/SECURITY.
 - M0 preflight before database, then M1 database → M2/M3 backend → branding stop → M4 frontend → M5 submission.
@@ -145,3 +145,45 @@ The integration tests used the compiled ZIP worker for actual validation, exerci
 - `feat(ingestion): implement bounded repository imports and job lifecycle` for ZIP handling, coordinator and repository intake/status methods, worker and startup recovery wiring, plus ingestion tests and documentation.
 
 Approval is required before M3. Its gate adds real indexing, published snapshots, analysis APIs, and the documented end-to-end ZIP verification on MongoDB.
+
+## M3 — production indexing and backend APIs
+
+Started from clean `main` at approved M2 revision `25da747`. ZIP is the sole supported import method for v1. The earlier GitHub import proposal is superseded.
+
+**Implementation.** The archived M0 fixture command now imports the same virtual TypeScript parser as the production worker. The worker analyzes one source file at a time and sends batches of up to eight files. The parent maps paths to IDs within the snapshot, inserts files and edges in bounded batches, and publishes ready after persistence. The upload hash supports immediate same-owner reuse. A competing ready transition records the winning snapshot ID and removes partial rows from the duplicate. Deletion removes ready or failed snapshots, with startup recovery for interrupted jobs and deletes. File tree, source, literal search, bounded graph, architecture, and reverse impact APIs enforce ownership and readiness. Graph queries use directed adjacency lists, Tarjan strongly connected components, and deterministic reverse BFS.
+
+**Dependencies and environment.** TypeScript stayed at 6.0.3 and became a runtime dependency of the server workspace. The offline lockfile refresh exited 0. No package versions were changed. Checks used Node 24.24.0 through the cached npm binary, npm 11.10.0, Git 2.49.0.windows.1, and fresh loopback MongoDB Community 8.0.34 test instances. Test databases were generated and guarded before cleanup.
+
+**Commands.** The Windows run used the cached Node executable because the system npm shim uses Node 20. On a machine with Node 24 active, use the equivalent root npm commands.
+
+```powershell
+$atlasNode = npm.cmd exec --yes --package=node@24.24.0 -- node -p process.execPath
+$atlasCli = 'C:\nvm4w\nodejs\node_modules\npm\bin\npm-cli.js'
+$env:Path = "$(Split-Path -Parent $atlasNode);$env:Path"
+& $atlasNode $atlasCli install --package-lock-only --ignore-scripts --offline
+& $atlasNode $atlasCli run format
+foreach ($atlasCheck in @('lint', 'format:check', 'typecheck', 'build', 'test:spike')) {
+  & $atlasNode $atlasCli run $atlasCheck
+}
+& $atlasNode node_modules/vitest/vitest.mjs run --root server tests/unit/analysis.test.ts tests/unit/archive.test.ts
+$env:NODE_ENV = 'test'
+$env:MONGODB_TEST_URI = 'mongodb://127.0.0.1:63418/unused_uri_database'
+& $atlasNode node_modules/vitest/vitest.mjs run --root server tests/integration/backend.test.ts -t 'indexes a production ZIP|cleans redundant rows|cleans persisted files|cleans malformed|reserves one job|fails timed-out|recovers interrupted|unlinks a partially'
+```
+
+**Observed results.** Lint, format check, strict type check and build passed. Both M0 fixtures and the filesystem fallback trap passed. The affected analysis and ZIP unit suites passed 15 tests. Eight filtered MongoDB integration tests passed and six unrelated backend tests were skipped. The production fixture checked a ready ZIP snapshot, exact dependency evidence, a circular group, shortest impact paths, cross-owner rejection, same-owner reuse, reopen and deletion. The integration tests also exercised a real duplicate-key race, failure after file insertion, ZIP and upload failure cleanup, shutdown, timeout and startup recovery.
+
+After the route review, the three affected TypeScript files were formatted and the server compilation and two targeted regression tests passed. This confirmed the documented default search page size and strict query handling on the ZIP routes without repeating the full gate.
+
+```powershell
+& $atlasNode node_modules/prettier/bin/prettier.cjs --write server/src/modules/analysis/analysis.routes.ts server/src/modules/repositories/repository.routes.ts server/tests/integration/backend.test.ts
+& $atlasNode node_modules/typescript/bin/tsc -p server/tsconfig.json
+$env:MONGODB_TEST_URI = 'mongodb://127.0.0.1:49667/unused_uri_database'
+& $atlasNode node_modules/vitest/vitest.mjs run --root server tests/integration/backend.test.ts -t 'indexes a production ZIP|cleans malformed'
+```
+
+**Limits and unrun checks.** Analysis reports syntactic module evidence. It can misidentify shadowed `require` calls and has bounded symbol, diagnostic and reference evidence. Content search scans retained text and does not use a search index. One service instance owns admission and recovery. Graph and search performance at repository scale, the manual public-repository ZIP smoke, and unaffected full M1/M2 suites were outside the focused M3 run. GitHub URL tests are out of scope.
+
+**Code0 checkpoint C.** Ask Code0 to trace edge direction from the worker to the persisted graph and predict the impact of selecting `src/a.ts` in the authored integration fixture. Verify independently that `src/a.ts` and `src/b.ts` form one circular group, and that `src/c.ts` reaches the target via `src/b.ts` at distance two. The result excludes the target itself. Compare the findings with the filtered ZIP-to-API test and record only observations you reproduced in [CODE0_EXPERIENCE.md](CODE0_EXPERIENCE.md).
+
+Proposed commit `feat(analysis): complete repository indexing and intelligence APIs`. M4 awaits approval and Atlas branding direction.

@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
 import multer from 'multer';
@@ -26,12 +28,19 @@ export async function receiveArchive(
     request.abort(new AppError(408, 'UPLOAD_TIMEOUT', 'The upload timed out.'));
   }, 30_000);
   const signal = AbortSignal.any([reservation, request.signal]);
+  const digest = createHash('sha256');
   let pending: Promise<void> | undefined;
   const storage: multer.StorageEngine = {
     _handleFile(_req, file, done) {
       if (signal.aborted) return done(signal.reason);
       const output = createWriteStream(path, { flags: 'wx', mode: 0o600 });
-      pending = pipeline(file.stream, output, { signal });
+      const hash = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          digest.update(chunk);
+          callback(null, chunk);
+        },
+      });
+      pending = pipeline(file.stream, hash, output, { signal });
       void pending.then(
         () => done(null, { path, size: output.bytesWritten }),
         () =>
@@ -80,6 +89,7 @@ export async function receiveArchive(
         'ARCHIVE_TOO_LARGE',
         'The ZIP archive exceeds 10 MiB.',
       );
+    return digest.digest('hex');
   } catch (error) {
     if (error instanceof AppError) throw error;
     if (error instanceof multer.MulterError) {

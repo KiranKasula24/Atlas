@@ -11,10 +11,15 @@ import { requireUser } from '../auth/auth.routes.js';
 import type { IngestionCoordinator } from '../ingestion/coordinator.js';
 import { removeArchive } from '../ingestion/temp.js';
 import { receiveArchive } from '../ingestion/upload.js';
+import {
+  analysisRoutes,
+  objectId as repositoryId,
+} from '../analysis/analysis.routes.js';
+import { deleteSnapshot } from './lifecycle.js';
 
 type Models = Awaited<ReturnType<typeof initializeDatabase>>;
 const missing = () => new AppError(404, 'NOT_FOUND', 'Repository not found.');
-const repositoryId = z.string().regex(/^[a-f0-9]{24}$/i);
+const noQuery = z.strictObject({});
 const pageNumber = z
   .string()
   .regex(/^[1-9][0-9]*$/)
@@ -69,6 +74,7 @@ export function repositoryRoutes(
 
   const requireOwnedRepository: RequestHandler = async (req, res, next) => {
     const id = parseInput(repositoryId, req.params.repositoryId);
+    parseInput(noQuery, req.query);
     const row = await models.Repository.findOne({
       _id: id,
       ownerId: req.session.userId,
@@ -117,7 +123,18 @@ export function repositoryRoutes(
     res.json({ data: res.locals.repository }),
   );
 
+  routes.delete('/:repositoryId', async (req, res) => {
+    const id = parseInput(repositoryId, req.params.repositoryId);
+    parseInput(noQuery, req.query);
+    const ownerId = req.session.userId;
+    if (!ownerId)
+      throw new AppError(401, 'UNAUTHENTICATED', 'Sign in to continue.');
+    await deleteSnapshot(models, id, ownerId);
+    res.json({ data: { deleted: true } });
+  });
+
   routes.post('/import', limiter(15 * 60_000, 12), async (req, res) => {
+    parseInput(noQuery, req.query);
     if (!req.is('multipart/form-data'))
       throw new AppError(
         415,
@@ -132,11 +149,16 @@ export function repositoryRoutes(
     let accepted = false;
     try {
       await reservation.check();
-      await receiveArchive(req, res, temporary, reservation.signal);
+      const hash = await receiveArchive(
+        req,
+        res,
+        temporary,
+        reservation.signal,
+      );
       const { name } = parseInput(archiveFields, req.body);
-      const data = await reservation.accept(name, temporary);
-      accepted = true;
-      res.status(202).json({ data });
+      const data = await reservation.accept(name, temporary, hash);
+      accepted = data.status === 'queued';
+      res.status(accepted ? 202 : 200).json({ data });
     } finally {
       if (!accepted) {
         try {
@@ -152,5 +174,6 @@ export function repositoryRoutes(
       }
     }
   });
+  routes.use('/:repositoryId', analysisRoutes(models));
   return routes;
 }

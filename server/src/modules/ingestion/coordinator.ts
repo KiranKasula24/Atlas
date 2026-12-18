@@ -2,19 +2,20 @@ import type { Types } from 'mongoose';
 import type { initializeDatabase } from '../../config/database.js';
 import { AppError } from '../../lib/app-error.js';
 import { logger } from '../../lib/logger.js';
-import type { PreparedArchive } from './archive.js';
-import { removeArchive, recoverUploadDirectory } from './temp.js';
+import { persistIndex } from '../indexing/persist-index.js';
 import {
-  type ArchiveReader,
-  workerArchiveReader,
-  workerFailure,
-} from './worker.js';
+  findReadySnapshot,
+  removeSnapshotRows,
+} from '../repositories/lifecycle.js';
+import { removeArchive, recoverUploadDirectory } from './temp.js';
+import { type IndexReader, workerIndexer, workerFailure } from './worker.js';
 
 type Models = Awaited<ReturnType<typeof initializeDatabase>>;
 type Job = {
   id: Types.ObjectId;
   ownerId: string;
   archivePath: string;
+  archiveHash: string;
   reservation: Reservation;
 };
 type Reservation = {
@@ -22,14 +23,6 @@ type Reservation = {
   done: Promise<void>;
   finish: () => void;
 };
-type IndexInput = {
-  repositoryId: Types.ObjectId;
-  ownerId: string;
-  archive: PreparedArchive;
-  signal: AbortSignal;
-};
-// M3 owns writing authentic rows and atomically publishing ready, including honoring cancellation.
-export type IndexRepository = (input: IndexInput) => Promise<void>;
 const activeStatuses = ['queued', 'indexing'] as const;
 const stopped = () =>
   new AppError(
@@ -37,18 +30,6 @@ const stopped = () =>
     'IMPORT_INTERRUPTED',
     'Processing stopped. Import the ZIP again.',
   );
-const unavailable = () =>
-  new AppError(
-    503,
-    'INDEXER_UNAVAILABLE',
-    'The ZIP passed validation. Repository analysis is unavailable.',
-  );
-
-async function removePartialRows(models: Models, repositoryId: Types.ObjectId) {
-  await models.Dependency.deleteMany({ repositoryId });
-  await models.File.deleteMany({ repositoryId });
-}
-
 export async function recoverImports(models: Models, directory: string) {
   await recoverUploadDirectory(directory);
   for await (const row of models.Repository.find({
@@ -56,13 +37,19 @@ export async function recoverImports(models: Models, directory: string) {
   })
     .select('_id ownerId status')
     .cursor()) {
-    await removePartialRows(models, row._id);
+    await removeSnapshotRows(models, row._id);
     const filter = { _id: row._id, ownerId: row.ownerId, status: row.status };
     if (row.status === 'deleting') await models.Repository.deleteOne(filter);
     else {
       const { code, message } = stopped();
       await models.Repository.updateOne(filter, {
-        $set: { status: 'failed', stage: 'failed', error: { code, message } },
+        $set: {
+          status: 'failed',
+          stage: 'failed',
+          error: { code, message },
+          'counters.filesIndexed': 0,
+          'counters.bytesIndexed': 0,
+        },
       });
     }
   }
@@ -77,8 +64,7 @@ export class IngestionCoordinator {
   constructor(
     private readonly models: Models,
     readonly directory: string,
-    private readonly readArchive: ArchiveReader = workerArchiveReader(),
-    private readonly indexRepository?: IndexRepository,
+    private readonly readIndex: IndexReader = workerIndexer(),
     private readonly timeoutMs = 60_000,
   ) {}
 
@@ -119,6 +105,20 @@ export class IngestionCoordinator {
             'An import is already active for this account.',
           );
         }
+        controller.signal.throwIfAborted();
+      },
+      accept: async (
+        name: string,
+        archivePath: string,
+        archiveHash: string,
+      ) => {
+        const existing = await findReadySnapshot(
+          this.models,
+          ownerId,
+          archiveHash,
+        );
+        if (existing)
+          return { id: existing.toString(), status: 'ready' as const };
         if ((await this.models.Repository.countDocuments({ ownerId })) >= 5) {
           throw new AppError(
             409,
@@ -127,16 +127,20 @@ export class IngestionCoordinator {
           );
         }
         controller.signal.throwIfAborted();
-      },
-      accept: async (name: string, archivePath: string) => {
-        controller.signal.throwIfAborted();
         const row = await this.models.Repository.create({
           ownerId,
           name,
           source: { kind: 'zip' },
+          archiveHash,
         });
         accepted = true;
-        this.pending.push({ id: row._id, ownerId, archivePath, reservation });
+        this.pending.push({
+          id: row._id,
+          ownerId,
+          archivePath,
+          archiveHash,
+          reservation,
+        });
         this.start();
         return { id: row._id.toString(), status: 'queued' as const };
       },
@@ -167,7 +171,7 @@ export class IngestionCoordinator {
   }
 
   private async process(job: Job) {
-    const { id, ownerId, archivePath, reservation } = job;
+    const { id, ownerId, archivePath, archiveHash, reservation } = job;
     const { controller } = reservation;
     const scope = { _id: id, ownerId };
     const timer = setTimeout(
@@ -186,60 +190,32 @@ export class IngestionCoordinator {
         },
       );
       if (started.modifiedCount !== 1) throw workerFailure();
-      const archive = await this.readArchive(archivePath, controller.signal);
-      controller.signal.throwIfAborted();
-      await this.models.Repository.updateOne(
-        { ...scope, status: 'indexing' },
-        {
-          $set: {
-            stage: 'awaiting-analysis',
-            archiveHash: archive.archiveHash,
-            'counters.filesDiscovered': archive.filesDiscovered,
-            'diagnosticSummary.skippedFiles': archive.skippedFiles,
-          },
-        },
-      );
-      if (!this.indexRepository) throw unavailable();
-      controller.signal.throwIfAborted();
-      await this.indexRepository({
-        repositoryId: id,
-        ownerId,
-        archive,
-        signal: controller.signal,
-      });
-      if (!(await this.models.Repository.exists({ ...scope, status: 'ready' })))
-        throw workerFailure();
-    } catch (error) {
-      const problem = error instanceof AppError ? error : workerFailure();
-      try {
-        // A successfully published ready snapshot must survive an error during subsequent bookkeeping.
-        if (
-          await this.models.Repository.exists({
-            ...scope,
-            status: { $in: activeStatuses },
-          })
-        ) {
-          await removePartialRows(this.models, id);
-          await this.models.Repository.updateOne(
-            { ...scope, status: { $in: activeStatuses } },
-            {
-              $set: {
-                status: 'failed',
-                stage:
-                  problem.code === 'INDEXER_UNAVAILABLE'
-                    ? 'analysis-unavailable'
-                    : 'failed',
-                error: { code: problem.code, message: problem.message },
-              },
-            },
-          );
-        }
-      } catch {
-        logger.error(
-          { code: 'IMPORT_RECOVERY_REQUIRED' },
-          'Import state requires startup recovery',
+      const duplicate =
+        (await findReadySnapshot(this.models, ownerId, archiveHash)) ??
+        (await persistIndex(
+          this.models,
+          scope,
+          archivePath,
+          archiveHash,
+          controller.signal,
+          this.readIndex,
+        ));
+      if (duplicate) {
+        await this.fail(
+          scope,
+          new AppError(
+            409,
+            'DUPLICATE_SNAPSHOT',
+            'An identical ready snapshot already exists.',
+          ),
+          duplicate,
         );
       }
+    } catch (error) {
+      await this.fail(
+        scope,
+        error instanceof AppError ? error : workerFailure(),
+      );
     } finally {
       clearTimeout(timer);
       try {
@@ -251,6 +227,33 @@ export class IngestionCoordinator {
         );
       }
       this.release(ownerId, reservation);
+    }
+  }
+
+  private async fail(
+    scope: { _id: Types.ObjectId; ownerId: string },
+    problem: AppError,
+    duplicateOf?: Types.ObjectId,
+  ) {
+    const filter = { ...scope, status: { $in: activeStatuses } };
+    try {
+      if (!(await this.models.Repository.exists(filter))) return;
+      await removeSnapshotRows(this.models, scope._id);
+      await this.models.Repository.updateOne(filter, {
+        $set: {
+          status: 'failed',
+          stage: 'failed',
+          'counters.filesIndexed': 0,
+          'counters.bytesIndexed': 0,
+          error: { code: problem.code, message: problem.message },
+          ...(duplicateOf ? { duplicateOf } : {}),
+        },
+      });
+    } catch {
+      logger.error(
+        { code: 'IMPORT_RECOVERY_REQUIRED' },
+        'Import state requires startup recovery',
+      );
     }
   }
 

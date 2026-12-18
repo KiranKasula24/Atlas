@@ -65,7 +65,10 @@ export type PreparedArchive = {
   files: Map<string, string>;
   filesDiscovered: number;
   skippedFiles: number;
+  skipReasons: Record<SkipReason, number>;
 };
+type SkipReason =
+  'EXCLUDED_FILE' | 'UNSUPPORTED_FILE' | 'FILE_TOO_LARGE' | 'INVALID_TEXT';
 
 export const invalidArchive = () =>
   new AppError(422, 'INVALID_ARCHIVE', 'The ZIP archive is invalid or unsafe.');
@@ -76,21 +79,20 @@ const archiveTooLarge = () =>
     'The ZIP archive exceeds an ingestion limit.',
   );
 
-function eligible(path: string) {
+function excluded(path: string) {
   const segments = path.toLowerCase().split('/');
   const name = segments.at(-1) ?? '';
   return (
-    !segments.some(
+    segments.some(
       (part) =>
         ignoredSegments.has(part) ||
         part.startsWith('.env.') ||
         part === '.env',
-    ) &&
-    !ignoredNames.has(name) &&
-    !/^(?:credentials|secrets|service[-_]account)(?:\.|$)|\.(?:pem|key|p12|pfx|lock)$|\.min\.[cm]?[jt]s$|\.bundle\.js$/i.test(
+    ) ||
+    ignoredNames.has(name) ||
+    /^(?:credentials|secrets|service[-_]account)(?:\.|$)|\.(?:pem|key|p12|pfx|lock)$|\.min\.[cm]?[jt]s$|\.bundle\.js$/i.test(
       name,
-    ) &&
-    (supportedExtensions.test(name) || supportedNames.test(name))
+    )
   );
 }
 
@@ -169,6 +171,12 @@ export async function readArchive(
     let textBytes = 0;
     let filesDiscovered = 0;
     let scanned = 0;
+    const skipReasons = {
+      EXCLUDED_FILE: 0,
+      UNSUPPORTED_FILE: 0,
+      FILE_TOO_LARGE: 0,
+      INVALID_TEXT: 0,
+    };
     try {
       if (zip.entryCount > archiveLimits.entries) throw archiveTooLarge();
       for await (const entry of zip.eachEntry()) {
@@ -187,10 +195,15 @@ export async function readArchive(
           throw archiveTooLarge();
         }
 
-        const keep =
-          !directory &&
-          entry.uncompressedSize <= MAX_FILE_BYTES &&
-          eligible(path);
+        const reason = excluded(path)
+          ? 'EXCLUDED_FILE'
+          : !supportedExtensions.test(path) &&
+              !supportedNames.test(path.split('/').at(-1) ?? '')
+            ? 'UNSUPPORTED_FILE'
+            : entry.uncompressedSize > MAX_FILE_BYTES
+              ? 'FILE_TOO_LARGE'
+              : undefined;
+        const keep = !directory && !reason;
         const chunks: Buffer[] = [];
         let count = 0;
         let checksum = 0;
@@ -205,14 +218,23 @@ export async function readArchive(
         }
         if (count !== entry.uncompressedSize || checksum !== entry.crc32)
           throw invalidArchive();
-        if (!keep) continue;
-        const buffer = Buffer.concat(chunks, count);
-        if (buffer.some((byte) => byte < 32 && ![9, 10, 12, 13].includes(byte)))
+        if (directory) continue;
+        if (reason) {
+          skipReasons[reason]++;
           continue;
+        }
+        const buffer = Buffer.concat(chunks, count);
+        if (
+          buffer.some((byte) => byte < 32 && ![9, 10, 12, 13].includes(byte))
+        ) {
+          skipReasons.INVALID_TEXT++;
+          continue;
+        }
         let text: string;
         try {
           text = decoder.decode(buffer);
         } catch {
+          skipReasons.INVALID_TEXT++;
           continue;
         }
         textBytes += count;
@@ -240,6 +262,7 @@ export async function readArchive(
       files: removeWrapper(files),
       filesDiscovered,
       skippedFiles: filesDiscovered - files.size,
+      skipReasons,
       archiveHash: digest.digest('hex'),
     };
   } catch (error) {

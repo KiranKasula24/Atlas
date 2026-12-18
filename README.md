@@ -2,11 +2,10 @@
 
 Atlas is a planned MERN application that helps developers inspect unfamiliar JavaScript/TypeScript repositories, understand file dependencies and investigate potential change impact. It is an independent project. Code0 is used during development.
 
-## Planned features
-- Static repository indexing and persisted analysis snapshots.
-- Public GitHub import, deferred for scope approval.
-- Repository overview, code/symbol search, read-only source and dependency graph.
-- Circular dependency findings and explainable change-impact traversal.
+## Backend capabilities
+- ZIP import, static JavaScript/TypeScript indexing, and private MongoDB snapshots with progress, duplicate reuse and deletion.
+- Repository and file metadata, read-only source, literal search, bounded dependency graphs, cycle groups and explainable change impact.
+- ZIP is the only supported import method for v1. The browser workspace is planned.
 
 ## Development
 See [START_HERE.md](START_HERE.md), [product scope](docs/PRODUCT.md), [technical design](docs/TECHNICAL.md), [API contracts](docs/API.md), [security requirements](docs/SECURITY.md), and [milestones](docs/DELIVERY.md). `AGENTS.md` governs Codex.
@@ -23,7 +22,7 @@ npm test
 npm run test:spike
 ```
 
-### Run the M2 backend
+### Run the backend
 
 Copy `.env.example` to `.env`. Set `MONGODB_URI` and `MONGODB_DB` for your development database, set `APP_ORIGIN` to the exact local client or proxy origin, and use the generated value below for `SESSION_SECRET`.
 
@@ -33,7 +32,7 @@ npm run build
 npm start
 ```
 
-The backend listens on `127.0.0.1:3000` by default. Check `GET /api/v1/health` for database readiness. Registration, login, logout, current-user, ZIP intake and owner-scoped list/status routes are implemented. Use the exact configured `Origin` for POST requests and retain the session cookie. Upload only repositories you are authorized to share. In M2, a valid ZIP is validated and then reaches `INDEXER_UNAVAILABLE`. Indexed results, repository deletion and the frontend are planned. [Implemented endpoints](docs/API.md#implemented-in-m2)
+The backend listens on `127.0.0.1:3000` by default. Check `GET /api/v1/health` for database readiness. Registration, login, logout, current-user, ZIP import and owner-scoped repository analysis routes are implemented. Use the exact configured `Origin` for POST and DELETE requests and retain the session cookie. Upload only repositories you are authorized to share. Poll the returned repository ID until its status is ready or failed. Ready snapshots support source, search, graph, architecture and impact. The parser reports supported static evidence, unresolved imports and syntax diagnostics. [Implemented endpoints](docs/API.md)
 
 ### MongoDB integration tests
 

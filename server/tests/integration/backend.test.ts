@@ -21,8 +21,8 @@ import {
   recoverImports,
 } from '../../src/modules/ingestion/coordinator.js';
 import {
-  workerArchiveReader,
-  type ArchiveReader,
+  workerIndexer,
+  type IndexReader,
 } from '../../src/modules/ingestion/worker.js';
 import { zipFixture } from '../fixtures/zip.js';
 
@@ -102,7 +102,7 @@ describe('M2 backend with MongoDB', () => {
     coordinator = new IngestionCoordinator(
       models,
       directory,
-      workerArchiveReader(workerUrl),
+      workerIndexer(workerUrl),
     );
     app = makeApp(coordinator);
     for (const [index, email] of emails.entries()) {
@@ -355,53 +355,321 @@ describe('M2 backend with MongoDB', () => {
     expect(health.headers['x-content-type-options']).toBe('nosniff');
   });
 
-  it('validates a ZIP through the compiled worker, records genuine progress and protects repository status', async () => {
-    const accepted = await upload().expect(202);
+  it('indexes a production ZIP and serves scoped source, search, graph, architecture and impact', async () => {
+    const zip = zipFixture([
+      {
+        name: 'repo/tsconfig.json',
+        content:
+          '{ "compilerOptions": { "paths": { "@app/*": ["./src/*"] } } }',
+      },
+      {
+        name: 'repo/src/a.ts',
+        content:
+          "import { b } from '@app/b';\nimport './style.css';\nimport './missing';\nimport 'node:path';\nexport const Alpha = b;",
+      },
+      {
+        name: 'repo/src/b.ts',
+        content: "import './a.js';\nexport const b = 1;",
+      },
+      {
+        name: 'repo/src/c.ts',
+        content: "import './b';\nexport const marker = '[x]+';",
+      },
+      { name: 'repo/src/c.test.ts', content: "import './c';" },
+      { name: 'repo/src/solo.mjs', content: 'export const solo = 1;' },
+      { name: 'repo/src/style.css', content: 'body { color: red; }' },
+      { name: 'repo/.env', content: 'SECRET=fixture' },
+    ]);
+    const accepted = await upload(zip).expect(202);
     const id = accepted.body.data.id;
+    const base = `${api}/repositories/${id}`;
+    const get = (suffix: string, owner = 0) =>
+      request(app)
+        .get(base + suffix)
+        .set('Cookie', sessionCookie(owner));
     expect(accepted.body.data.status).toBe('queued');
-    await failed(id, 'INDEXER_UNAVAILABLE');
-    const detail = await request(app)
-      .get(`${api}/repositories/${id}`)
+    await vi.waitFor(
+      async () =>
+        expect((await get('').expect(200)).body.data.status).toBe('ready'),
+      { timeout: 8000 },
+    );
+
+    const detail = (await get('').expect(200)).body.data;
+    expect(detail).toMatchObject({
+      stage: 'complete',
+      counters: {
+        filesDiscovered: 8,
+        filesIndexed: 7,
+        bytesIndexed: expect.any(Number),
+      },
+      stats: { fileCount: 7, edgeCount: 5 },
+      diagnosticSummary: {
+        skippedFiles: 1,
+        unresolvedReferences: 1,
+        externalReferences: 1,
+      },
+    });
+    for (const key of ['ownerId', 'archiveHash', 'content'])
+      expect(detail).not.toHaveProperty(key);
+    expect(await models.File.countDocuments({ repositoryId: id })).toBe(7);
+    expect(await models.Dependency.countDocuments({ repositoryId: id })).toBe(
+      5,
+    );
+
+    const tree = (await get('/files').expect(200)).body.data as Array<{
+      id: string;
+      path: string;
+    }>;
+    const files = Object.fromEntries(tree.map((file) => [file.path, file.id]));
+    const a = files['src/a.ts'];
+    const b = files['src/b.ts'];
+    expect(tree).toHaveLength(7);
+    expect(tree.every((file) => !('content' in file))).toBe(true);
+    const source = (await get(`/files/${a}`).expect(200)).body.data;
+    expect(source.content).toContain('export const Alpha');
+    expect(source.symbols).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'Alpha', line: 5 }),
+      ]),
+    );
+    expect(source.outgoing.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          fileId: b,
+          references: [
+            {
+              specifier: '@app/b',
+              kind: 'import',
+              line: 1,
+              column: 19,
+              typeOnly: false,
+            },
+          ],
+        }),
+      ]),
+    );
+    expect(
+      source.referenceDiagnostics.map(
+        ({ status }: { status: string }) => status,
+      ),
+    ).toEqual(['unresolved', 'external']);
+
+    const found = (await get('/search?scope=content&q=%5Bx%5D%2B').expect(200))
+      .body.data;
+    expect(found).toMatchObject({
+      total: 1,
+      pageSize: 25,
+      items: [
+        {
+          fileId: files['src/c.ts'],
+          line: 2,
+          snippet: expect.stringContaining('[x]+'),
+        },
+      ],
+    });
+    expect(
+      (await get('/search?scope=symbol&q=ALPHA').expect(200)).body.data,
+    ).toMatchObject({
+      total: 1,
+      items: [{ fileId: a, symbol: 'Alpha', kind: 'symbol' }],
+    });
+    const graph = (
+      await get(`/graph?fileId=${a}&depth=1&direction=outgoing`).expect(200)
+    ).body.data;
+    expect(graph.nodes.map(({ id }: { id: string }) => id)).toEqual([
+      a,
+      b,
+      files['src/style.css'],
+    ]);
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
+        { fromFileId: a, toFileId: b },
+        { fromFileId: b, toFileId: a },
+      ]),
+    );
+    const architecture = (await get('/architecture').expect(200)).body.data;
+    expect(architecture.cycleGroups).toEqual([
+      [
+        { id: a, path: 'src/a.ts' },
+        { id: b, path: 'src/b.ts' },
+      ],
+    ]);
+    expect(architecture.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'EXCLUDED_FILE' }),
+      ]),
+    );
+    const changed = (await get(`/impact/${a}?page=2&pageSize=1`).expect(200))
+      .body.data;
+    expect(changed).toMatchObject({
+      total: 3,
+      direct: 1,
+      transitive: 2,
+      tests: 1,
+      items: [
+        {
+          fileId: files['src/c.ts'],
+          distance: 2,
+          pathToTarget: [{ id: files['src/c.ts'] }, { id: b }, { id: a }],
+        },
+      ],
+    });
+    for (const suffix of [
+      '/files',
+      `/files/${a}`,
+      '/search?q=alpha',
+      `/graph?fileId=${a}`,
+      '/architecture',
+      `/impact/${a}`,
+    ]) {
+      responseCode(await get(suffix, 1).expect(404), 'NOT_FOUND');
+    }
+    responseCode(
+      await get(`/graph?fileId=${a}&depth=4`).expect(400),
+      'VALIDATION_ERROR',
+    );
+    responseCode(
+      await get(`/files/${new Types.ObjectId()}`).expect(404),
+      'NOT_FOUND',
+    );
+
+    await vi.waitFor(async () => expect(await readdir(directory)).toEqual([]));
+    expect((await upload(zip).expect(200)).body.data).toEqual({
+      id,
+      status: 'ready',
+    });
+    const owner = await models.User.findById(firstId).select('_id').orFail();
+    expect(
+      await models.Repository.countDocuments({
+        ownerId: owner._id,
+        archiveHash: createHash('sha256').update(zip).digest('hex'),
+      }),
+    ).toBe(1);
+    const recreated = makeApp(coordinator);
+    await request(recreated)
+      .get(`${base}/files/${a}`)
       .set('Cookie', sessionCookie())
       .expect(200);
-    expect(detail.body.data).toMatchObject({
-      stage: 'analysis-unavailable',
-      counters: { filesDiscovered: 2, filesIndexed: 0, bytesIndexed: 0 },
-      diagnosticSummary: { skippedFiles: 1 },
-    });
-    for (const privateKey of ['ownerId', 'archiveHash', 'stats', 'content'])
-      expect(detail.body.data).not.toHaveProperty(privateKey);
+    await request(app)
+      .delete(base)
+      .set(sameOrigin)
+      .set('Cookie', sessionCookie(1))
+      .expect(404);
+    await request(app)
+      .delete(base)
+      .set(sameOrigin)
+      .set('Cookie', sessionCookie())
+      .expect(200, { data: { deleted: true } });
+    await get('/files').expect(404);
     expect(await models.File.countDocuments({ repositoryId: id })).toBe(0);
     expect(await models.Dependency.countDocuments({ repositoryId: id })).toBe(
       0,
     );
-    responseCode(
+  });
+
+  it('cleans redundant rows after a duplicate-key race at publication', async () => {
+    const zip = zipFixture([
+      { name: 'unique.ts', content: 'export const race = true;' },
+    ]);
+    const owner = await models.User.findOne({ email: emails[2] })
+      .select('_id')
+      .orFail();
+    const archiveHash = createHash('sha256').update(zip).digest('hex');
+    const realWorker = workerIndexer(workerUrl);
+    let duplicateOf: string | undefined;
+    const race: IndexReader = async (path, signal, consume) => {
+      await realWorker(path, signal, consume);
+      const winner = await models.Repository.create({
+        ownerId: owner._id,
+        archiveHash,
+        name: 'Fixture winner',
+        source: { kind: 'zip' },
+        status: 'ready',
+      });
+      duplicateOf = winner._id.toString();
+    };
+    const queue = new IngestionCoordinator(models, directory, race);
+    const target = makeApp(queue);
+    try {
+      const result = await upload(zip, 2, target).expect(202);
+      const id = result.body.data.id;
+      await failed(id, 'DUPLICATE_SNAPSHOT', 2, target);
+      expect(duplicateOf).toBeDefined();
+      expect(
+        (await models.Repository.findById(id).lean())?.duplicateOf?.toString(),
+      ).toBe(duplicateOf);
+      expect(await models.File.countDocuments({ repositoryId: id })).toBe(0);
+      expect(await models.Dependency.countDocuments({ repositoryId: id })).toBe(
+        0,
+      );
+      expect(
+        await models.Repository.exists({
+          ownerId: owner._id,
+          archiveHash,
+          status: 'ready',
+        }),
+      ).not.toBeNull();
+      await request(target)
+        .delete(`${api}/repositories/${id}`)
+        .set(sameOrigin)
+        .set('Cookie', sessionCookie(2))
+        .expect(200);
+      expect(await models.Repository.findById(id)).toBeNull();
+    } finally {
+      await queue.stop();
+    }
+  });
+
+  it('cleans persisted files when the edge write fails and lets the owner delete the failure', async () => {
+    const zip = zipFixture([
+      { name: 'one.ts', content: "import './two';" },
+      { name: 'two.ts', content: 'export const two = 2;' },
+    ]);
+    const owner = await models.User.findOne({ email: emails[3] })
+      .select('_id')
+      .orFail();
+    let filesWritten = 0;
+    const injection = vi
+      .spyOn(models.Dependency, 'insertMany')
+      .mockImplementationOnce(async () => {
+        const job = await models.Repository.findOne({
+          ownerId: owner._id,
+          status: 'indexing',
+        }).orFail();
+        filesWritten = await models.File.countDocuments({
+          repositoryId: job._id,
+        });
+        throw new Error('private persistence failure fixture');
+      });
+    try {
+      const result = await upload(zip, 3).expect(202);
+      const id = result.body.data.id;
+      await failed(id, 'IMPORT_WORKER_FAILED', 3);
+      expect(filesWritten).toBe(2);
+      expect(await models.File.countDocuments({ repositoryId: id })).toBe(0);
+      expect(await models.Dependency.countDocuments({ repositoryId: id })).toBe(
+        0,
+      );
+      const base = `${api}/repositories/${id}`;
+      responseCode(
+        await request(app)
+          .get(`${base}/architecture`)
+          .set('Cookie', sessionCookie(3))
+          .expect(409),
+        'REPOSITORY_NOT_READY',
+      );
       await request(app)
-        .get(`${api}/repositories/${id}`)
-        .set('Cookie', sessionCookie(1))
-        .expect(404),
-      'NOT_FOUND',
-    );
-    const other = await request(app)
-      .get(`${api}/repositories`)
-      .set('Cookie', sessionCookie(1))
-      .expect(200);
-    expect(other.body.data).toEqual({
-      items: [],
-      page: 1,
-      pageSize: 20,
-      total: 0,
-    });
-    const own = await request(app)
-      .get(`${api}/repositories?page=1&pageSize=1`)
-      .set('Cookie', sessionCookie())
-      .expect(200);
-    expect(own.body.data.items[0]).toMatchObject({
-      id,
-      name: 'Fixture ZIP',
-      status: 'failed',
-    });
-    await vi.waitFor(async () => expect(await readdir(directory)).toEqual([]));
+        .delete(base)
+        .set(sameOrigin)
+        .set('Cookie', sessionCookie(3))
+        .expect(200);
+      await request(app).get(base).set('Cookie', sessionCookie(3)).expect(404);
+      await vi.waitFor(async () =>
+        expect(await readdir(directory)).toEqual([]),
+      );
+    } finally {
+      injection.mockRestore();
+    }
   });
 
   it('issues a Secure cookie through the configured HTTPS proxy and enforces the registration rate limit', async () => {
@@ -510,7 +778,7 @@ describe('M2 backend with MongoDB', () => {
   });
 
   it('reserves one job per owner, caps the queue at three and safely stops queued and running jobs', async () => {
-    const waiting: ArchiveReader = async (_path, signal) => {
+    const waiting: IndexReader = async (_path, signal) => {
       signal.throwIfAborted();
       return new Promise((_resolve, reject) =>
         signal.addEventListener('abort', () => reject(signal.reason), {
@@ -549,8 +817,8 @@ describe('M2 backend with MongoDB', () => {
   });
 
   it('fails timed-out and crashed work and allows the slot to be reused', async () => {
-    const waitOrCrash: ArchiveReader = vi
-      .fn<ArchiveReader>()
+    const waitOrCrash: IndexReader = vi
+      .fn<IndexReader>()
       .mockImplementationOnce(
         async (_path, signal) =>
           new Promise((_resolve, reject) =>
@@ -560,13 +828,7 @@ describe('M2 backend with MongoDB', () => {
           ),
       )
       .mockRejectedValueOnce(new Error('private fixture failure'));
-    const queue = new IngestionCoordinator(
-      models,
-      directory,
-      waitOrCrash,
-      undefined,
-      150,
-    );
+    const queue = new IngestionCoordinator(models, directory, waitOrCrash, 150);
     const target = makeApp(queue);
     try {
       const timeout = await upload(fixtureZip, 3, target).expect(202);
@@ -656,6 +918,15 @@ describe('M2 backend with MongoDB', () => {
     ).not.toBeNull();
     expect(await readdir(directory)).toEqual(['unrelated.txt']);
     await rm(marker);
+    const count = await models.Repository.countDocuments({ ownerId });
+    for (let index = count; index < 5; index++) {
+      await models.Repository.create({
+        ownerId,
+        name: 'Quota fixture',
+        source: { kind: 'zip' },
+        status: 'failed',
+      });
+    }
     responseCode(await upload().expect(409), 'REPOSITORY_LIMIT');
   });
 
