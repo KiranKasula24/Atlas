@@ -1,0 +1,21 @@
+{
+  "name": "@atlas/server",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.test.json",
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run tests/unit",
+    "test:integration": "node --env-file-if-exists=../.env.test ../node_modules/vitest/vitest.mjs run tests/integration"
+  },
+  "dependencies": {
+    "mongoose": "9.13.6",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

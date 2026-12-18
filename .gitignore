@@ -1,1 +1,7 @@
 node_modules/
+dist/
+coverage/
+atlas-test-data/
+.env
+.env.*
+!.env.example
