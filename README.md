@@ -3,8 +3,8 @@
 Atlas is a planned MERN application that helps developers inspect unfamiliar JavaScript/TypeScript repositories, understand file dependencies and investigate potential change impact. It is an independent project. Code0 is used during development.
 
 ## Planned features
-- Secure accounts and owner-isolated repository snapshots.
-- Bounded ZIP and public GitHub imports, static source indexing and progress.
+- Static repository indexing and persisted analysis snapshots.
+- Public GitHub import, deferred for scope approval.
 - Repository overview, code/symbol search, read-only source and dependency graph.
 - Circular dependency findings and explainable change-impact traversal.
 
@@ -23,7 +23,17 @@ npm test
 npm run test:spike
 ```
 
-The server workspace currently provides the database foundation. HTTP endpoints and frontend features are planned. Copy `.env.example` to `.env` for application configuration. Set `MONGODB_URI` to the development MongoDB connection string and `MONGODB_DB` to the application database name. The configuration parser reads exported environment variables. The M0 check still runs against its authored in-memory fixtures.
+### Run the M2 backend
+
+Copy `.env.example` to `.env`. Set `MONGODB_URI` and `MONGODB_DB` for your development database, set `APP_ORIGIN` to the exact local client or proxy origin, and use the generated value below for `SESSION_SECRET`.
+
+```sh
+node -p "require('node:crypto').randomBytes(32).toString('base64url')"
+npm run build
+npm start
+```
+
+The backend listens on `127.0.0.1:3000` by default. Check `GET /api/v1/health` for database readiness. Registration, login, logout, current-user, ZIP intake and owner-scoped list/status routes are implemented. Use the exact configured `Origin` for POST requests and retain the session cookie. Upload only repositories you are authorized to share. In M2, a valid ZIP is validated and then reaches `INDEXER_UNAVAILABLE`. Indexed results, repository deletion and the frontend are planned. [Implemented endpoints](docs/API.md#implemented-in-m2)
 
 ### MongoDB integration tests
 

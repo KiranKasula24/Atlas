@@ -1,6 +1,6 @@
 # Progress and decision ledger
 
-Status: M0 approved. M1 foundation and database gate verified. Code0 checkpoint A and approval for M2 are pending.
+Status: M0 and M1 approved. The M2 ZIP/authentication gate passed. GitHub import scope and approval for M3 are pending. Code0 observations await human verification.
 
 ## Decisions at planning
 - Atlas chosen; narrow JS/TS static analysis, supporting text files view/search and literal import targets; no runtime execution, all-language analysis, AI runtime, or feature tracing claims.
@@ -99,3 +99,49 @@ The integration suite verified connection and disconnection, persistence and tim
 
 - `chore: initialize server workspace and tooling` for workspace manifests and scaffolding, tool dependencies and config, and the corresponding root lockfile entries.
 - `feat(db): define repository index and account models` for database dependencies and lockfile additions, environment settings, lifecycle and models, tests and usage documentation.
+
+## M2 — backend foundation, authentication and ingestion
+
+Started on 2026-12-18 from clean `main` at approved M1 commit `34d73a8`. Added the Express app and server entry points, safe HTTP middleware, Mongo-backed authentication, owner-scoped repository routes, bounded ZIP handling, and restart recovery. The M0 spike and M1 model files were kept intact. Configuration adds `APP_ORIGIN`, `SESSION_SECRET`, `PORT`, and an exact `TRUST_PROXY_IP` for HTTPS proxy deployments.
+
+**Dependency setup.** The root lockfile pins Express 5.3.0, express-session 1.19.0, connect-mongo 6.0.0, bcrypt 6.0.0, Helmet 9.0.0, express-rate-limit 8.7.6, Pino 10.4.0, Multer 2.5.0, yauzl 3.4.0 and test-only Supertest 7.3.2 and declarations. Mongoose and Zod remain pinned at their M1 versions. Multer 2.5.0 includes the October multipart security fixes. The ZIP reader verifies CRC explicitly because yauzl supplies the value and verifies expanded size separately. [Express 5.3.0](https://github.com/expressjs/express/releases/tag/v5.3.0) · [Multer security release](https://expressjs.com/en/blog/2026-10-31-security-releases/) · [yauzl ZIP checks](https://github.com/thejoshwolfe/yauzl#limitations) · [Pino 10.4.0 redaction](https://github.com/pinojs/pino/blob/v10.4.0/docs/redaction.md)
+
+**Stage decisions.** Admission reserves capacity before parsing multipart input, including uploads still in progress. The worker validates and hashes the archive. The coordinator records real discovery and skip counts, then records `INDEXER_UNAVAILABLE` for a valid ZIP because the M3 hook is disconnected. Failed records stay visible for status and occupy repository slots. Repository deletion, ready snapshot reuse, full analysis and benchmark verification remain M3 work. **GitHub URL import is deferred for explicit scope approval.** Upstream adapter integration and GitHub smoke checks were outside the implemented scope and were unrun.
+
+**Verification environment.** The machine's active Node was 20.19.5. The checks used the temporary Node 24.24.0 runtime, npm 11.10.0 and Git 2.49.0.windows.1. A fresh loopback MongoDB Community 8.0.34 instance used a temporary data directory and generated test databases. The first integration pass surfaced a fixture exhausting the real registration rate limit before validation assertions. The tests now isolate the validation bucket and verify throttling separately. Shutdown was hardened to wait for all reserved uploads as well as worker jobs.
+
+**Final checks.** On a machine with Node 24 active, use the corresponding root npm commands. On this Windows machine the npm CLI was invoked directly with the cached Node 24 binary because the global npm shim binds Node 20. The MongoDB port below was allocated for the temporary test instance.
+
+```powershell
+$atlasNode = npm.cmd exec --yes --package=node@24.24.0 -- node -p process.execPath
+$atlasCli = 'C:\nvm4w\nodejs\node_modules\npm\bin\npm-cli.js'
+$env:Path = "$(Split-Path -Parent $atlasNode);$env:Path"
+& $atlasNode $atlasCli ci
+& $atlasNode $atlasCli run format
+foreach ($atlasCheck in @('lint', 'format:check', 'typecheck', 'test', 'test:spike')) {
+  & $atlasNode $atlasCli run $atlasCheck
+}
+$env:MONGODB_TEST_URI = 'mongodb://127.0.0.1:58883/unused_uri_database'
+$env:NODE_ENV = 'test'
+& $atlasNode $atlasCli run test:integration
+```
+
+| Check | Observed result |
+|---|---|
+| `npm ci` | Exit 0. Installed 290 packages, audited 292, and npm reported zero vulnerabilities |
+| `npm run lint`, `npm run format:check`, `npm run typecheck` | Exit 0 for each |
+| `npm run test` | 16 tests passed across environment and ZIP suites |
+| `npm run test:integration` | Its production `npm run build` passed. All 25 tests passed on MongoDB 8.0.34, including the 13 M1 database tests |
+| `npm run test:spike` | Both original fixtures and the host filesystem trap passed. The main fixture still has 11 source files and 12 edges, and the no-config fixture has 2 files and 1 edge |
+| `npm start` | Booted the compiled server against a separate smoke database on the temporary MongoDB instance. `GET /api/v1/health` returned 200, and the process exited 0 after the smoke harness invoked its SIGTERM handler |
+
+The integration tests used the compiled ZIP worker for actual validation, exercised a partial upload over a real loopback HTTP connection, and used controlled test doubles to exercise the coordinator's worker timeout and failure paths. Tests covered bcrypt storage, session regeneration/persistence/expiry/logout, the secure-cookie setting through the configured trusted hop, two-owner access, validation and origin errors, rate and capacity limits, upload limits and cleanup, and interrupted jobs. The temporary MongoDB process was stopped after the tests and startup smoke.
+
+**Code0 checkpoint B.** Ask Code0 to trace the ZIP upload from `POST /api/v1/repositories/import` through reservation, multipart streaming, worker termination, and failure cleanup. Ask it to identify an exit that could leak a temporary file or keep an owner's slot reserved. Verify the identified path against the actual code and run `npm run test:integration`. Compare the partial-client-disconnect and malformed archive cases with observed ZIP directory cleanup and released slots. For one accepted invalid archive, verify that the status endpoint exposes a safe failure code while files and dependencies stay empty. Record the observed Code0 result and independent verification in the [evidence ledger](CODE0_EXPERIENCE.md).
+
+**Proposed commits.**
+
+- `feat(auth): add database-backed sessions and protected routes` for the Express foundation, session/authentication routes, environment configuration, and the shared manifests and complete root lockfile.
+- `feat(ingestion): implement bounded repository imports and job lifecycle` for ZIP handling, coordinator and repository intake/status methods, worker and startup recovery wiring, plus ingestion tests and documentation.
+
+Approval is required before M3. Its gate adds real indexing, published snapshots, analysis APIs, and the documented end-to-end ZIP verification on MongoDB.

@@ -14,6 +14,7 @@
     "format:check": "prettier --check eslint.config.mjs package.json server",
     "typecheck": "npm run typecheck -w @atlas/server",
     "build": "npm run build -w @atlas/server",
+    "start": "npm run start -w @atlas/server",
     "test": "npm run test -w @atlas/server",
     "test:integration": "npm run test:integration -w @atlas/server",
     "test:spike": "tsc -p scripts/spike/tsconfig.json && node scripts/spike/check.ts"
