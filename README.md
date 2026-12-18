@@ -257,7 +257,6 @@ Atlas/
 | [Security](docs/SECURITY.md) | Threat boundaries, mitigations and operational limitations |
 | [Verification](docs/VERIFICATION.md) | Actual results, coverage and final acceptance checklist |
 | [Code0 experience](docs/CODE0_EXPERIENCE.md) | Three genuine investigations and independent verification |
-| [Product scope](docs/PRODUCT.md) / [Frontend](docs/FRONTEND.md) | Approved scope and interface design decisions |
-| [Progress](docs/PROGRESS.md) / [Delivery](docs/DELIVERY.md) | Historical milestone records and original delivery plan (later approved scope supersedes older proposals) |
+| [Development history](docs/PROGRESS.md) | Milestone decisions and recorded verification results |
 
 Development followed feasibility → database → backend → indexing/analysis → frontend → verification. Historical decisions and actual test runs remain available in the progress ledger. Atlas is an independent assessment project by Kiran Kasula.
